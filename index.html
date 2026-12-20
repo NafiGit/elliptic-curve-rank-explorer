@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elliptic Curve Explorer: integer points and the BSD rank question</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #0a0a0b; --panel: #121214; --line: #2a2822; --text: #e9e5da;
+    --muted: #9d978a; --gold: #d9a94a; --gold-soft: #f0cd85; --warn: #ff8a65;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .app { height: 100vh; min-height: 640px; display: grid; gap: 12px; padding: 14px;
+    grid-template-columns: 300px minmax(0, 1fr) 320px; grid-template-rows: auto minmax(0, 1fr); }
+  header { grid-column: 1 / -1; display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 20px; color: var(--gold); font-weight: 600; }
+  header p { margin: 0; color: var(--muted); }
+  h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--gold); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .col { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; }
+  .eq { font: 20px/1.3 Georgia, "Times New Roman", serif; color: var(--gold-soft); margin-bottom: 8px; }
+  label.slider { display: grid; grid-template-columns: 14px 1fr 34px; gap: 8px; align-items: center; margin: 6px 0; }
+  label.slider output { text-align: right; font-variant-numeric: tabular-nums; color: var(--gold-soft); }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  input[type=checkbox] { accent-color: var(--gold); }
+  .presets { display: flex; flex-direction: column; gap: 5px; }
+  button { font: inherit; text-align: left; color: var(--text); background: transparent;
+    border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; cursor: pointer; }
+  button:hover { border-color: var(--gold); }
+  button[aria-pressed=true] { border-color: var(--gold); background: rgba(217,169,74,.13); }
+  button small { display: block; color: var(--muted); font-size: 12px; }
+  #disc { font-size: 18px; font-variant-numeric: tabular-nums; }
+  .note { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+  #warning { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 7px;
+    color: var(--warn); background: rgba(255,138,101,.09); }
+  #warning[hidden] { display: none; }
+  .plot { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 8px; }
+  .plot .wrap { flex: 1; min-height: 0; position: relative; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .plotbar { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    color: var(--muted); font-size: 12px; padding: 6px 4px 0; }
+  .points { flex: 1 1 180px; min-height: 150px; display: flex; flex-direction: column; }
+  #pointList { list-style: none; margin: 8px 0 0; padding: 0; overflow: auto; min-height: 0;
+    display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 3px 8px; align-content: start;
+    font-variant-numeric: tabular-nums; color: var(--gold-soft); }
+  .explain p { margin: 0 0 8px; font-size: 13px; }
+  .explain strong { color: var(--gold-soft); }
+  @media (max-width: 980px) {
+    .app { height: auto; grid-template-columns: 1fr; grid-template-rows: none; }
+    .col { overflow: visible; }
+    .plot { height: 70vh; }
+    .points { flex: none; max-height: 320px; }
+  }
+</style>
+</head>
+<body>
+<main class="app">
+  <header>
+    <h1>Elliptic Curve Explorer</h1>
+    <p>A toy view of the curves behind the Birch and Swinnerton-Dyer rank conjecture.</p>
+  </header>
+
+  <div class="col">
+    <section class="card">
+      <h2>Curve</h2>
+      <div class="eq" id="equation"></div>
+      <label class="slider">a <input id="a" type="range" min="-30" max="30" step="1" value="-1"><output id="aOut" for="a"></output></label>
+      <label class="slider">b <input id="b" type="range" min="-30" max="30" step="1" value="0"><output id="bOut" for="b"></output></label>
+    </section>
+    <section class="card">
+      <h2>Example curves</h2>
+      <div class="presets" id="presets"></div>
+      <p class="note">Preset curves are examples to explore. This page does not compute rank.</p>
+    </section>
+    <section class="card">
+      <h2>Discriminant</h2>
+      <div>&Delta; = &minus;16(4a&sup3; + 27b&sup2;) = <span id="disc"></span></div>
+      <div id="warning" role="alert" hidden></div>
+    </section>
+  </div>
+
+  <section class="card plot">
+    <div class="wrap"><canvas id="plot" role="img" aria-label="Plot of the elliptic curve"></canvas></div>
+    <div class="plotbar">
+      <label><input type="checkbox" id="fitAll"> Zoom out to show every found point</label>
+      <span id="viewNote"></span>
+    </div>
+  </section>
+
+  <div class="col">
+    <section class="card points">
+      <h2>Integer points, &minus;30 &le; x &le; 30</h2>
+      <div id="count"></div>
+      <ul id="pointList"></ul>
+      <p class="note">Points with x outside this range are not searched.</p>
+    </section>
+    <section class="card explain">
+      <h2>What is rank?</h2>
+      <p>The rational points (fraction coordinates) on an elliptic curve can be &ldquo;added&rdquo; to make new ones. The <strong>rank</strong> counts how many independent points of infinite order you need to generate them, up to a finite set of leftover (torsion) points. Rank 0 means finitely many rational points; rank 1 or more means infinitely many.</p>
+      <p>The <strong>Birch and Swinnerton-Dyer conjecture</strong> says the rank equals the order of vanishing of the curve&rsquo;s L-function at s = 1. A claimed proof of the rank part was posted in December 2026 and is not yet accepted by the Clay Mathematics Institute.</p>
+      <p><strong>This toy does not compute rank or L-functions.</strong> It only draws the real curve and finds small integer points. The number of points listed is not the rank.</p>
+    </section>
+  </div>
+</main>
+
+<script id="logic">
+// Pure functions, no DOM access.
+function cubic(x, a, b) { return x * x * x + a * x + b; }
+
+function integerSqrt(n) {
+  // Returns r >= 0 with r*r === n, or null if n is not a perfect square.
+  if (!Number.isSafeInteger(n) || n < 0) return null;
+  const r = Math.round(Math.sqrt(n));
+  return r * r === n ? r : null;
+}
+
+function integerPoints(a, b, lo = -30, hi = 30) {
+  const points = [];
+  for (let x = lo; x <= hi; x++) {
+    const y = integerSqrt(cubic(x, a, b));
+    if (y === null) continue;
+    if (y === 0) points.push([x, 0]);
+    else points.push([x, -y], [x, y]);
+  }
+  return points;
+}
+
+function discriminant(a, b) {
+  return -16 * (4 * a ** 3 + 27 * b ** 2) || 0; // "|| 0" turns -0 into 0
+}
+
+// Distinct real roots of x^3 + a x + b for integer a, b, in increasing order.
+function realRoots(a, b) {
+  if (discriminant(a, b) === 0) {
+    if (a === 0) return [0];
+    const double = -3 * b / (2 * a);
+    return [double, -2 * double].sort((p, q) => p - q);
+  }
+  const bound = 1 + Math.max(Math.abs(a), Math.abs(b));
+  const cuts = [-bound];
+  if (a < 0) cuts.push(-Math.sqrt(-a / 3), Math.sqrt(-a / 3));
+  cuts.push(bound);
+  const roots = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    let lo = cuts[i], hi = cuts[i + 1];
+    const loSign = Math.sign(cubic(lo, a, b));
+    if (loSign === Math.sign(cubic(hi, a, b))) continue;
+    for (let k = 0; k < 80; k++) {
+      const mid = (lo + hi) / 2;
+      if (Math.sign(cubic(mid, a, b)) === loSign) lo = mid; else hi = mid;
+    }
+    roots.push((lo + hi) / 2);
+  }
+  return roots;
+}
+</script>
+
+<script>
+const PRESETS = [
+  { name: "Congruent number curve, n = 1", a: -1, b: 0 },
+  { name: "Congruent number curve, n = 5", a: -25, b: 0 },
+  { name: "Mordell curve, k = \u22122", a: 0, b: -2 },
+  { name: "Mordell curve, k = 17", a: 0, b: 17 },
+  { name: "Nodal cubic (singular)", a: -3, b: 2, info: "not an elliptic curve" }
+];
+
+const $ = id => document.getElementById(id);
+const canvas = $("plot"), ctx = canvas.getContext("2d");
+
+const fmt = n => String(n).replace("-", "\u2212");
+
+function equationText(a, b) {
+  let s = "y\u00b2 = x\u00b3";
+  if (a !== 0) s += (a < 0 ? " \u2212 " : " + ") + (Math.abs(a) === 1 ? "" : Math.abs(a)) + "x";
+  if (b !== 0) s += (b < 0 ? " \u2212 " : " + ") + Math.abs(b);
+  return s;
+}
+
+function viewBox(a, b, points, fitAll) {
+  const roots = realRoots(a, b);
+  const first = roots[0], last = roots[roots.length - 1];
+  const span = Math.max(4, last - first);
+  let xmin = first - span * 0.25, xmax = last + span * 0.7;
+  if (fitAll) for (const [x] of points) {
+    xmin = Math.min(xmin, x - 1);
+    xmax = Math.max(xmax, x + 1);
+  }
+  let ymax = 0;
+  for (let i = 0; i <= 300; i++) {
+    const v = cubic(xmin + (xmax - xmin) * i / 300, a, b);
+    if (v > 0) ymax = Math.max(ymax, Math.sqrt(v));
+  }
+  if (fitAll) for (const [, y] of points) ymax = Math.max(ymax, Math.abs(y));
+  ymax = Math.max(2, ymax * 1.1);
+  return { xmin, xmax, ymin: -ymax, ymax };
+}
+
+function niceStep(range) {
+  const raw = range / 8, mag = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map(m => m * mag).find(s => s >= raw);
+}
+
+function draw(a, b, points) {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const v = viewBox(a, b, points, $("fitAll").checked);
+  const px = x => (x - v.xmin) / (v.xmax - v.xmin) * w;
+  const py = y => (v.ymax - y) / (v.ymax - v.ymin) * h;
+
+  // grid and axes
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.lineWidth = 1;
+  const line = (x1, y1, x2, y2, color) => {
+    ctx.strokeStyle = color;
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  };
+  const axisX = Math.min(Math.max(px(0), 0), w), axisY = Math.min(Math.max(py(0), 0), h);
+  ctx.fillStyle = "#8b857a";
+  const sx = niceStep(v.xmax - v.xmin), sy = niceStep(v.ymax - v.ymin);
+  for (let i = Math.ceil(v.xmin / sx); i * sx <= v.xmax; i++) {
+    line(px(i * sx), 0, px(i * sx), h, "#1d1c19");
+    if (i) ctx.fillText(fmt(+(i * sx).toFixed(6)), px(i * sx) + 3, Math.min(axisY + 13, h - 3));
+  }
+  for (let i = Math.ceil(v.ymin / sy); i * sy <= v.ymax; i++) {
+    line(0, py(i * sy), w, py(i * sy), "#1d1c19");
+    if (i) ctx.fillText(fmt(+(i * sy).toFixed(6)), Math.min(axisX + 4, w - 28), py(i * sy) - 3);
+  }
+  line(0, axisY, w, axisY, "#56513f");
+  line(axisX, 0, axisX, h, "#56513f");
+
+  // curve: y = +/- sqrt(f(x)) on each interval where f >= 0
+  const roots = realRoots(a, b);
+  const cuts = [...roots.filter(r => r > v.xmin && r < v.xmax), v.xmax];
+  if (roots[0] <= v.xmin) cuts.unshift(v.xmin);
+  ctx.strokeStyle = "#d9a94a";
+  ctx.lineWidth = 2.2;
+  ctx.lineJoin = "round";
+  for (let k = 0; k + 1 < cuts.length; k++) {
+    const lo = cuts[k], hi = cuts[k + 1];
+    if (cubic((lo + hi) / 2, a, b) <= 0) continue;
+    for (const sign of [1, -1]) {
+      ctx.beginPath();
+      const n = 600;
+      for (let i = 0; i <= n; i++) {
+        // cosine spacing puts more samples where the curve turns vertical
+        const x = lo + (hi - lo) * (1 - Math.cos(Math.PI * i / n)) / 2;
+        const y = sign * Math.sqrt(Math.max(0, cubic(x, a, b)));
+        i ? ctx.lineTo(px(x), py(y)) : ctx.moveTo(px(x), py(y));
+      }
+      ctx.stroke();
+    }
+  }
+
+  const dot = (x, y, r, color) => {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(px(x), py(y), r, 0, 2 * Math.PI); ctx.fill();
+  };
+  // singular point (also covers an isolated point, which no line would show)
+  let singular = null;
+  if (discriminant(a, b) === 0) {
+    singular = a === 0 ? 0 : -3 * b / (2 * a);
+    dot(singular, 0, 7, "#ff8a65");
+  }
+  let visible = 0;
+  const label = points.length <= 16;
+  for (const [x, y] of points) {
+    if (x < v.xmin || x > v.xmax || y < v.ymin || y > v.ymax) continue;
+    visible++;
+    dot(x, y, 4, x === singular && y === 0 ? "#ff8a65" : "#fff1cf");
+    if (label) ctx.fillText(`(${fmt(x)}, ${fmt(y)})`, Math.min(px(x) + 7, w - 58), py(y) + (y < 0 ? 13 : -6));
+  }
+  const hidden = points.length - visible;
+  $("viewNote").textContent = (hidden ? `${hidden} found point(s) outside this view. ` : "") +
+    "Axes are scaled independently.";
+}
+
+function update() {
+  const a = Number($("a").value), b = Number($("b").value);
+  const points = integerPoints(a, b);
+  const d = discriminant(a, b);
+  $("aOut").textContent = fmt(a);
+  $("bOut").textContent = fmt(b);
+  $("equation").textContent = equationText(a, b);
+  $("disc").textContent = fmt(d);
+  $("warning").hidden = d !== 0;
+  $("warning").textContent = d === 0
+    ? "Singular curve: \u0394 = 0, so this is NOT an elliptic curve. It has a cusp or a node (red dot), and elliptic curve rank does not apply."
+    : "";
+  $("count").textContent = points.length
+    ? `${points.length} point${points.length === 1 ? "" : "s"} found (affine; the point at infinity is not listed).`
+    : "No integer points in this range. That says nothing about rank.";
+  $("pointList").replaceChildren(...points.map(([x, y]) => {
+    const li = document.createElement("li");
+    li.textContent = `(${fmt(x)}, ${fmt(y)})`;
+    return li;
+  }));
+  document.querySelectorAll("#presets button").forEach((btn, i) =>
+    btn.setAttribute("aria-pressed", PRESETS[i].a === a && PRESETS[i].b === b));
+  draw(a, b, points);
+}
+
+for (const p of PRESETS) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = p.name;
+  const small = document.createElement("small");
+  small.textContent = p.info ? `${equationText(p.a, p.b)} \u00b7 ${p.info}` : equationText(p.a, p.b);
+  btn.append(small);
+  btn.addEventListener("click", () => {
+    $("a").value = p.a;
+    $("b").value = p.b;
+    update();
+  });
+  $("presets").append(btn);
+}
+
+$("a").addEventListener("input", update);
+$("b").addEventListener("input", update);
+$("fitAll").addEventListener("change", update);
+new ResizeObserver(update).observe(canvas.parentElement);
+update();
+</script>
+</body>
+</html>
